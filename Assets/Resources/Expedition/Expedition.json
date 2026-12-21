@@ -1,0 +1,313 @@
+{
+  "scale": [
+    0.55,
+    0.73,
+    1,
+    1.25
+  ],
+  "crystalHP": 180,
+  "playerHP": 100,
+  "bossHP": 5600,
+  "bossDamage": 50,
+  "obstacleDamage": 22,
+  "shieldHP": 40,
+  "swarm": 3,
+  "respawn": 5,
+  "transition": 5,
+  "giantHeightMultiplier": 4,
+  "warning": 0.5,
+  "opening": 6,
+  "shot": 20,
+  "bugs": [
+    {
+      "hp": 60,
+      "speed": 0.54,
+      "damage": 34
+    },
+    {
+      "hp": 20,
+      "speed": 1.45,
+      "damage": 22
+    },
+    {
+      "hp": 40,
+      "speed": 0.73,
+      "damage": 24
+    },
+    {
+      "hp": 12,
+      "speed": 0.95,
+      "damage": 9
+    }
+  ],
+  "waves": [
+    {
+      "packs": 4,
+      "mix": "0130",
+      "interval": 2.15,
+      "hp": 1,
+      "speed": 1.0,
+      "barriers": 0
+    },
+    {
+      "packs": 4,
+      "mix": "0301",
+      "interval": 2.075,
+      "hp": 1.08,
+      "speed": 1.032,
+      "barriers": 0
+    },
+    {
+      "packs": 6,
+      "mix": "0310",
+      "interval": 2.0,
+      "hp": 1.18,
+      "speed": 1.064,
+      "barriers": 0
+    },
+    {
+      "packs": 5,
+      "mix": "3103",
+      "interval": 1.925,
+      "hp": 1.36,
+      "speed": 1.096,
+      "barriers": 1
+    },
+    {
+      "packs": 6,
+      "mix": "2031",
+      "interval": 1.85,
+      "hp": 1.5,
+      "speed": 1.128,
+      "barriers": 1
+    },
+    {
+      "packs": 7,
+      "mix": "10323",
+      "interval": 1.775,
+      "hp": 1.68,
+      "speed": 1.16,
+      "barriers": 1
+    },
+    {
+      "packs": 7,
+      "mix": "21032",
+      "interval": 1.7,
+      "hp": 1.95,
+      "speed": 1.192,
+      "barriers": 1
+    },
+    {
+      "packs": 7,
+      "mix": "31203",
+      "interval": 1.625,
+      "hp": 2.18,
+      "speed": 1.224,
+      "barriers": 1
+    },
+    {
+      "packs": 9,
+      "mix": "23113",
+      "interval": 1.55,
+      "hp": 2.45,
+      "speed": 1.256,
+      "barriers": 1
+    },
+    {
+      "packs": 8,
+      "mix": "230123",
+      "interval": 1.475,
+      "hp": 2.85,
+      "speed": 1.288,
+      "barriers": 2
+    },
+    {
+      "packs": 9,
+      "mix": "23032",
+      "interval": 1.4,
+      "hp": 3.2,
+      "speed": 1.32,
+      "barriers": 2
+    },
+    {
+      "packs": 10,
+      "mix": "31230",
+      "interval": 1.325,
+      "hp": 3.6,
+      "speed": 1.352,
+      "barriers": 2
+    },
+    {
+      "packs": 10,
+      "mix": "02133",
+      "interval": 1.25,
+      "hp": 4.2,
+      "speed": 1.384,
+      "barriers": 3
+    },
+    {
+      "packs": 10,
+      "mix": "32301",
+      "interval": 1.175,
+      "hp": 4.75,
+      "speed": 1.416,
+      "barriers": 3
+    },
+    {
+      "packs": 12,
+      "mix": "13202",
+      "interval": 1.1,
+      "hp": 5.3,
+      "speed": 1.448,
+      "barriers": 3
+    },
+    {
+      "packs": 11,
+      "mix": "32103",
+      "interval": 1.025,
+      "hp": 6.1,
+      "speed": 1.48,
+      "barriers": 4
+    },
+    {
+      "packs": 12,
+      "mix": "20231",
+      "interval": 0.95,
+      "hp": 7,
+      "speed": 1.512,
+      "barriers": 4
+    },
+    {
+      "packs": 13,
+      "mix": "320231",
+      "interval": 0.875,
+      "hp": 8,
+      "speed": 1.544,
+      "barriers": 4
+    }
+  ],
+  "lanes": [
+    {
+      "speed": 1.55,
+      "gap": 0.82,
+      "patterns": "012"
+    },
+    {
+      "speed": 1.79,
+      "gap": 0.64,
+      "patterns": "3410"
+    },
+    {
+      "speed": 2.03,
+      "gap": 0.45,
+      "patterns": "9A215"
+    },
+    {
+      "speed": 2.27,
+      "gap": 0.36,
+      "patterns": "4B0A5"
+    },
+    {
+      "speed": 2.51,
+      "gap": 0.28,
+      "patterns": "6C2A97"
+    },
+    {
+      "speed": 2.75,
+      "gap": 0.25,
+      "patterns": "B405D29"
+    },
+    {
+      "speed": 2.86,
+      "gap": 0.16,
+      "patterns": "E217AC6"
+    },
+    {
+      "speed": 2.99,
+      "gap": 0.12,
+      "patterns": "85F6BD38"
+    },
+    {
+      "speed": 3.08,
+      "gap": 0.1,
+      "patterns": "649CEF71"
+    },
+    {
+      "speed": 3.18,
+      "gap": 0.08,
+      "patterns": "DA7FB8CE"
+    }
+  ],
+  "presets": [
+    {
+      "side": 0,
+      "mask": 1
+    },
+    {
+      "side": 1,
+      "mask": 2
+    },
+    {
+      "side": 2,
+      "mask": 4
+    },
+    {
+      "side": 3,
+      "mask": 1
+    },
+    {
+      "side": 0,
+      "mask": 4
+    },
+    {
+      "side": 2,
+      "mask": 3
+    },
+    {
+      "side": 3,
+      "mask": 6
+    },
+    {
+      "side": 1,
+      "mask": 5
+    },
+    {
+      "side": 0,
+      "mask": 7
+    },
+    {
+      "side": 3,
+      "mask": 3
+    },
+    {
+      "side": 1,
+      "mask": 3,
+      "formation": 1
+    },
+    {
+      "side": 3,
+      "mask": 5,
+      "formation": 2
+    },
+    {
+      "side": 2,
+      "mask": 6,
+      "formation": 2
+    },
+    {
+      "side": 0,
+      "mask": 7,
+      "formation": 3
+    },
+    {
+      "side": 3,
+      "mask": 7,
+      "formation": 4
+    },
+    {
+      "side": 1,
+      "mask": 7,
+      "formation": 3
+    }
+  ]
+}

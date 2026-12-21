@@ -1,0 +1,565 @@
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEditor;
+using static UnityEngine.Mathf;
+using V=UnityEngine.Vector3;
+
+public class TitanForge
+{
+    const string dir="Assets/Resources/Expedition/HD/";
+    const int Onyx=0x242136,Brass=0xe3aa60,Porcelain=0xc4ccda,Iron=0x56627a,
+        Gold=0x1ffae47,Ice=0x164efff,Red=0x1ff3747;
+    static Material coat;
+    Transform root,bone;
+    readonly List<Transform> bones=new();
+    readonly List<V> pos=new(),norm=new();
+    readonly List<Vector2> uv=new();
+    readonly List<Vector4> surface=new();
+    readonly List<Color32> colors=new();
+    readonly List<BoneWeight> weights=new();
+    readonly List<int> triangles=new(),owner=new();
+    readonly List<(V center,float radius)> blockers=new();
+    int lod;
+    string id;
+    bool rock=>id=="Titan";
+    bool bug=>id=="Ant"||id=="Wasp"||id=="Beetle"||id=="Roach"||id=="Shell";
+    bool small=>id=="Ant"||id=="Wasp";
+    int Q(int a,int b,int c)=>lod==0?a:lod==1?b:c;
+    static Transform Child(Transform parent,string name,V offset=default)
+    {
+        var t=parent.Find(name);
+        if(t)return t;
+        t=new GameObject(name).transform;t.SetParent(parent,false);t.localPosition=offset;
+        return t;
+    }
+    void Use(Transform t){bone=t;if(!bones.Contains(t))bones.Add(t);}
+    void Start(V center,float r)
+    {
+        blockers.Add((bone.TransformPoint(center),r));
+    }
+    void Point(V p,V n,int color,float u,float v)
+    {
+        V normal=bone.TransformDirection(n).normalized;
+        pos.Add(bone.TransformPoint(p));norm.Add(normal);
+        uv.Add(new Vector2(u,v));
+        owner.Add(blockers.Count-1);
+        int parent=bones.IndexOf(bone.parent);
+        float blend=parent<0?0:.41f*Exp(-p.sqrMagnitude/(rock?.062f:.00085f));
+        weights.Add(new BoneWeight{boneIndex0=bones.IndexOf(bone),weight0=1-blend,boneIndex1=Max(0,parent),weight1=blend});
+        Color c=new Color(((color>>16)&255)/255f,((color>>8)&255)/255f,(color&255)/255f).linear;
+        bool emit=color>0xffffff;
+        bool metal=color==Brass || color==Iron || color==Porcelain;
+        if(rock && !emit){c=Color.white*(color==Onyx?.023f:.095f+.042f*Sin(blockers.Count*4));metal=false;}
+        if(rock && emit)c=new Color(1,.042f,.003f);
+        if(id=="Shell" || id=="Beetle"){c=new Color(.029f,.039f,.056f)*(color==Onyx?.45f:1);metal=false;emit=false;}
+        c*=emit?1:.87f+.13f*normal.y;
+        c.a=1;colors.Add(c);
+        surface.Add(new Vector4(metal?.68f:.16f,rock?.63f:bug?.32f:metal?.39f:.5f,emit?1.65f:0,.36f+.19f*normal.y));
+    }
+    void Quad(int a,int b,int c,int d)
+    {
+        if(V.Dot(V.Cross(pos[b]-pos[a],pos[d]-pos[a]),norm[a])<0)(b,d)=(d,b);
+        triangles.Add(a);triangles.Add(b);triangles.Add(c);
+        triangles.Add(a);triangles.Add(c);triangles.Add(d);
+    }
+
+    void Oval(V center,V r,int color,int grade=1,Quaternion? orientation=null)
+    {
+        Quaternion q=orientation??Quaternion.identity;
+        int m=rock?(grade==2?Q(24,18,12):grade==1?Q(18,12,9):Q(12,9,7)):
+                bug?(grade==2?(small?Q(15,11,8):Q(22,16,11)):grade==1?(small?Q(10,8,6):Q(14,10,7)):Q(7,6,5)):
+                grade==2?Q(22,16,12):grade==1?Q(10,8,6):Q(7,6,5);
+        if(id=="Roach")m=grade==2?Q(26,18,12):grade==1?Q(19,13,8):Q(9,7,6);
+        if(id=="Ant")m=grade==2?Q(21,14,10):grade==1?Q(14,9,7):Q(8,6,5);
+        if(id=="Emitter"&&lod==2)m=8;
+        if(lod<0)m*=4;
+        int h=m/2;
+        Start(center,Min(r.x,Min(r.y,r.z))*.93f);
+        for(int j=0;j<=h;j++)for(int i=0;i<=m;i++)
+        {
+            float u=(float)i/m,v=(float)j/h,a=u*2*PI,b=(v-.5f)*(PI-.0001f);
+            V d=new V(Sin(a)*Cos(b),Sin(b),Cos(a)*Cos(b));
+            V normal=new V(d.x/r.x,d.y/r.y,d.z/r.z);
+            if(rock)
+            {
+                float Shape(float x)=>Sign(x)*Pow(Abs(x),.663f);
+                float N(float x)=>Sign(x)*Pow(Abs(x),1.28f);
+                normal=new V(N(d.x)/r.x,N(d.y)/r.y,N(d.z)/r.z);
+                float weather=1+.054f*Sin(6*d.x+3*d.z+blockers.Count)*Cos(7*d.y)+.028f*Sin(12*d.z+3*d.x);
+                d=new V(Shape(d.x),Shape(d.y),Shape(d.z))*weather;
+            }
+            if(id=="Shell"){
+                float ridge=Cos(18*d.x+3*d.z);
+                d.y*=1+.041f*ridge;
+                normal.x+=1.23f*Sin(18*d.x+3*d.z);
+            }
+            Point(center+q*V.Scale(r,d),q*normal,color,u*2,v);
+            int k=pos.Count-1;
+            if(i*j>0)Quad(k-m-2,k-m-1,k,k-1);
+        }
+    }
+    void Link(V a,V b,float radius,int color)
+    {
+        V d=b-a;
+        Oval((a+b)*.5f,new V(radius,d.magnitude*.55f,radius),color,0,Quaternion.FromToRotation(V.up,d));
+    }
+    // Rounded cuboid: subdivide the bevels, leave only one quad on flat spans.
+    void Box(V center,V size,float bevel,int color,Quaternion? orientation=null)
+    {
+        if(rock){Oval(center,size*.57f,color,size.magnitude>1.35f?1:0,orientation);return;}
+        V half=size*.5f;
+        float rad=Min(bevel,Min(half.x,Min(half.y,half.z))*.98f);
+        var core=half-V.one*rad;
+        var q=orientation??Quaternion.identity;
+        Start(center,Min(half.x,Min(half.y,half.z)));
+        int steps=Q(1,1,1),last=2*steps+1;
+        if(lod>0 && (id=="Saw" || size.magnitude<.6f || lod==2))
+        {
+            int n=id=="Bar"?(lod==2?7:9):lod==2?4:6;
+            for(int i=0;i<=n;i++){
+                float a=i*2*PI/n;
+                for(int j=-1;j<=1;j+=2){
+                    V d=new V(Sin(a),Cos(a),j);
+                    Point(center+q*V.Scale(d,half),q*d,color,(float)i/n,j);
+                    int k=pos.Count-1;if(i>0 && j==1)Quad(k-3,k-1,k,k-2);
+                }
+            }
+            int end=pos.Count-2*n-2;
+            for(int j=0;j<2;j++)for(int i=1;i<n-1;i++){
+                triangles.Add(end+j);triangles.Add(end+j+2*(i+j));triangles.Add(end+j+2*(i+1-j));
+            }
+            return;
+        }
+        float Axis(int i,int axis)=>i<=steps?-half[axis]+rad*i/steps:half[axis]-rad*(last-i)/steps;
+        for(int w=0;w<3;w++)for(int s=-1;s<=1;s+=2)
+        {
+            int x=(w+1)%3,y=(w+2)%3;
+            for(int j=0;j<=last;j++)for(int i=0;i<=last;i++)
+            {
+                V p=default;p[x]=Axis(i,x);p[y]=Axis(j,y);p[w]=s*half[w];
+                V nearest=V.Max(-core,V.Min(core,p)),n=(p-nearest).normalized;
+                Point(center+q*(nearest+n*rad),q*n,color,p[x]*3,p[y]*3);
+                int k=pos.Count-1;
+                if(i*j>0)Quad(k-last-2,k-last-1,k,k-1);
+            }
+        }
+    }
+    void Ring(V center,float radius,float tube,int color,Quaternion? orientation=null)
+    {
+        var q=orientation??Quaternion.identity;
+        int n=rock?Q(24,16,10):id=="Emitter"?Q(22,16,22):Q(16,12,8),m=Q(5,4,3);
+        Start(center,0);
+        for(int i=0;i<=n;i++)for(int j=0;j<=m;j++)
+        {
+            float a=2*PI*i/n,b=2*PI*j/m;
+            V d=new V(Sin(a),0,Cos(a)),normal=d*Cos(b)+V.up*Sin(b);
+            Point(center+q*(d*radius+normal*tube),q*normal,color,3f*i/n,.25f*j/m);
+            int k=pos.Count-1;
+            if(i*j>0)Quad(k-m-2,k-m-1,k,k-1);
+        }
+    }
+    // Integrate the projected solid angles of neighbouring parts in bind pose.
+    void Occlusion()
+    {
+        for(int j=0;j<pos.Count;j++)
+        {
+            float shade=0;
+            for(int i=0;i<blockers.Count;i++)
+            {
+                if(owner[j]==i)continue;
+                var o=blockers[i];V delta=o.center-pos[j];
+                float dot=V.Dot(delta,norm[j]),r2=o.radius*o.radius,d2=delta.sqrMagnitude;
+                if(dot<=0 || d2>42*r2)continue;
+                shade+=dot/Sqrt(d2)*r2/(r2+d2);
+            }
+            var c=colors[j];c.a=(byte)(255*Max(.37f,1/(1+shade*.95f)));colors[j]=c;
+        }
+    }
+    Mesh Finish(string key)
+    {
+        Occlusion();
+        var mesh=new Mesh{name=key,indexFormat=pos.Count>65534?IndexFormat.UInt32:IndexFormat.UInt16};
+        mesh.SetVertices(pos);mesh.SetNormals(norm);mesh.SetColors(colors);
+        float scale=1f;
+        mesh.SetUVs(2,pos.Select(v=>v*scale).ToList());mesh.SetUVs(3,norm);
+        mesh.SetUVs(0,uv);mesh.SetUVs(1,surface);mesh.SetTriangles(triangles,0);
+        mesh.RecalculateTangents();mesh.RecalculateBounds();
+        if(bones.Count>1)
+        {
+            mesh.bindposes=bones.Select(t=>t.worldToLocalMatrix).ToArray();
+            mesh.boneWeights=weights.ToArray();
+        }
+        AssetDatabase.CreateAsset(mesh,lod<0?"Assets/TitanSculpt.asset":dir+key+".asset");
+        Debug.Log($"HD {key} {triangles.Count/3} triangles / {bones.Count} bones");
+        return mesh;
+    }
+
+    void Spine(V a,V end,float width,float tip,V bow,int color)
+    {
+        int sides=Q(6,5,4),rows=Q(4,3,2);
+        Start((a+end)*.5f,width);
+        for(int j=0;j<=rows;j++){
+            float t=(float)j/rows;
+            var axis=end-a+bow*(4-8*t);
+            var q=Quaternion.FromToRotation(V.up,axis);
+            for(int i=0;i<=sides;i++){
+                float ang=i*PI*2/sides;
+                V n=q*new V(Sin(ang),0,Cos(ang));
+                float r=Lerp(width,tip,t)*(1+.25f*Sin(t*PI));
+                Point(V.Lerp(a,end,t)+bow*(4*t*(1-t))+n*r,n,color,(float)i/sides,t);
+                int k=pos.Count-1;if(i*j>0)Quad(k-sides-2,k-sides-1,k,k-1);
+            }
+        }
+    }
+
+    void Insect(int type)
+    {
+        bool fly=type==1,ant=type==3,tank=type==2;
+        int chitin=new[]{0x64331f,0xd58d14,0x30354c,0x67271b}[type];
+        Use(root);
+        Oval(new V(0,0,.04f),new V(fly?.115f:tank?.203f:.152f,tank?.154f:.117f,.176f),chitin);
+        var skull=Child(root,"Skull",V.forward*.15f);Use(skull);
+        Oval(new V(0,.014f,.073f),new V(.145f,.078f,.154f),Onyx,2);
+        for(int k=-1;k<=1;k+=2)
+        {
+            Use(skull);
+            if(lod<2 && !fly)
+            {
+                Oval(new V(k*.064f,.047f,.105f),new V(.081f,.049f,.104f),chitin,0,Quaternion.Euler(14,k*18,k*-21));
+                Spine(new V(k*.077f,-.03f,.15f),new V(k*.132f,-.077f,.24f),.011f,.001f,new V(k*.01f,0,0),Onyx);
+            }
+            Oval(new V(k*.096f,.046f,.169f),new V(.035f,.037f,.047f),0x101319);
+            Use(Child(skull,"Jaw"+(k+1)/2,new V(k*.084f,-.041f,.146f)));
+            var basePos=new V(k*.098f,-.041f,.305f);
+            Spine(V.zero,new V(-k*.073f,-.052f,.13f),.028f,.001f,new V(k*.026f,-.012f,0),Onyx);
+            var feeler=Child(skull,"Feeler"+(k+1)/2,new V(k*.062f,.092f,.115f));
+            Use(feeler);
+            V mid=new(k*.127f,.147f,.19f),tip=new(k*.343f,.184f,.435f);
+            Spine(V.zero,mid,.011f,.008f,V.up*.009f,Onyx);
+            Use(Child(feeler,"End",mid));tip-=mid;Spine(V.zero,tip,.009f,.002f,V.up*.042f,Onyx);
+            
+            Use(root);
+        }
+        Use(Child(root,"Abdomen",new V(0,0,-.075f)));
+        float w=fly?.118f:ant?.174f:.221f;
+        float l=fly?.2f:ant?.214f:.268f;
+        V c=new(0,0,ant?-.25f:-.136f);
+        var abdomen=bone;
+        Oval(new V(0,0,-.034f),new V(w*.79f,.107f,.125f),Onyx);
+        Use(Child(abdomen,"Tail",new V(0,0,-.055f)));c.z+=.055f;
+        Oval(c,new V(w,fly?.102f:.148f,l),ant?Onyx:chitin,2);
+        if(fly)
+        {
+            for(int i=-1;i<=1;i++)
+                Oval(c+V.forward*i*.087f,new V(.123f-.008f*Abs(i),.112f-.009f*Abs(i),.031f),Onyx);
+            Link(c-V.forward*.16f,c-V.forward*.31f,.021f,Iron);
+        }
+        else
+        {
+            var tail=bone;
+            for(int k=-1;k<=1;k+=2){
+                Use(Child(tail,"Plate"+(k+1)/2,c+new V(k*w*.41f,.052f,0)));
+                Oval(V.zero,new V(w*.59f,.119f,l*.94f),tank?Iron:ant?Onyx:0x81351e);
+            }
+        }
+        for(int i=0;i<6;i++)
+        {
+            int k=i<3?-1:1,j=i%3-1;
+            var group=Child(root,"Tripod"+((i%3+(k>0?1:0))%2));
+            var hip=Child(group,"Hip"+i,new V(k*.087f,-.035f,j*.103f));
+            V knee=new(k*(j==0?.227f:.176f),j==-1?.109f:.051f,j*.183f),ankle=new(k*.118f,fly?-.147f:type==0?-.237f:-.285f,j*.121f);
+            Use(hip);
+            if((type==0 || tank || ant) && lod==0)for(int spur=1;spur<(type==0?4:3);spur++)
+                Spine(knee*(spur*.21f),knee*(spur*.21f)-V.up*.061f,.011f,.001f,V.zero,Onyx);
+            Spine(V.zero,knee,j==-1?.045f:.024f,.016f,V.up*.019f,Onyx);
+            Use(Child(hip,"Knee",knee));Oval(V.zero,V.one*.021f,Onyx,0);Spine(V.zero,ankle,.018f,.008f,V.right*k*.018f,Onyx);
+            if(lod==0 && !fly)
+                Spine(ankle*.77f+V.right*k*.012f,ankle*.92f+V.right*k*.029f,.007f,.001f,V.zero,Onyx);
+            Use(Child(bone,"Tarsus",ankle));Spine(V.zero,new V(k*.09f,-.029f,j*.048f),.01f,.002f,V.up*.009f,Onyx);
+        }
+        if(!fly)return;
+        for(int i=0;i<2;i++)
+        {
+            int k=2*i-1;
+            var hinge=Child(root,"Wing"+i,new V(k*.064f,.096f,.005f));
+            Use(hinge);Oval(V.zero,V.one*.039f,Brass,0);
+            Link(V.zero,V.right*k*.116f,.02f,Onyx);
+            Use(Child(hinge,"Flex",V.right*k*.084f));
+            Oval(new V(.172f*k,0,-.026f),new V(.207f,.014f,.084f),0x495961,2);
+            Oval(new V(.126f*k,0,-.114f),new V(.157f,.012f,.05f),0x586671);
+            for(int j=-1;j<=1;j++)Link(V.zero,new V(k*.324f,.01f,.041f*j-.022f),.004f,Onyx);
+        }
+    }
+    void Titan()
+    {
+        var torso=Child(root,"Torso");
+        var pelvis=Child(torso,"Pelvis",V.up*2.16f);
+        Use(pelvis);
+        Oval(V.zero,new V(.79f,.35f,.53f),Onyx);
+        Oval(new V(0,.004f,.42f),new V(.397f,.259f,.18f),Iron,1,Quaternion.Euler(0,0,-8));
+        var spine=Child(torso,"Spine",V.up*2.28f);
+        for(int j=1;j<=11;j++){
+            Use(spine);
+            if(j%2==1)Oval(new V(0,0,-.39f),new V(.32f,.11f,.19f),Iron,0);
+            spine=Child(spine,"S"+j,V.up*.07f);
+        }
+        Use(spine);
+        Oval(new V(0,-.426f,0),new V(.776f,.49f,.565f),Onyx);
+        for(int k=-1;k<=1;k+=2){
+            Oval(new V(.39f*k,-.47f,.26f),new V(.387f,.307f,.346f),Iron,1,Quaternion.Euler(0,0,k*24));
+            Oval(new V(.32f*k,-.156f,.226f),new V(.51f,.166f,.359f),Iron,0,Quaternion.Euler(0,0,k*13));
+        }
+        var chest=Child(spine,"Chest",V.up*.14f);
+        Use(chest);
+        Oval(new V(0,.514f,0),new V(1.12f,.968f,.71f),Iron,2);
+        for(int j=0;j<8;j++){
+            int k=j%2==0?-1:1;
+            int row=j/2;
+            V center=row switch{
+                0=>new V(k*.339f,.115f,.608f),
+                1=>new V(k*.735f,.369f,.459f),
+                2=>new V(k*.696f,.861f,.441f),
+                _=>new V(k*.672f,1.24f,.232f)};
+            V ext=row switch{
+                0=>new V(.344f,.443f,.214f),
+                1=>new V(.348f,.438f,.27f),
+                2=>new V(.309f,.37f,.31f),
+                _=>new V(.323f,.384f,.367f)};
+            Use(Child(chest,"Plate"+j,center));
+            Oval(V.zero,ext,Iron,1,Quaternion.Euler(-5,12*k,k*(row==0?-12:row==3?18:-25)));
+        }
+        Use(chest);
+        Oval(new V(0,.529f,.649f),new V(.456f,.13f,.159f),Iron);
+        Use(Child(chest,"Neck",new V(0,1.01f,.228f)));
+        Oval(V.zero,new V(.431f,.42f,.401f),Onyx);
+        var head=Child(bone,"Head",new V(0,.128f,.337f));
+        Use(head);
+        Oval(new V(0,.133f,0),new V(.362f,.474f,.337f),Iron,2);
+        Oval(new V(0,.04f,.302f),new V(.252f,.31f,.093f),Onyx,1);
+        for(int k=-1;k<=1;k+=2)
+        {
+            Oval(new V(.139f*k,.239f,.389f),new V(.116f,.017f,.022f),Gold,0,Quaternion.Euler(0,0,k*17));
+            Oval(new V(.143f*k,.361f,.276f),new V(.181f,.122f,.123f),Iron,1,Quaternion.Euler(0,0,k*18));
+            Oval(new V(.271f*k,.054f,.21f),new V(.085f,.237f,.14f),Iron,0,Quaternion.Euler(0,0,-k*9));
+        }
+        Use(Child(head,"Jaw",new V(0,-.089f,.236f)));
+        Oval(new V(0,-.052f,.134f),new V(.148f,.207f,.069f),0x38354a,1);
+        for(int i=0;i<2;i++)
+        {
+            int k=2*i-1;
+            Use(Child(chest,"Shoulder"+i,new V(k*1.201f,.888f,0)));
+            Oval(V.zero,new V(.491f,.622f,.61f),Iron,2);
+            Oval(new V(k*.13f,.26f,.185f),new V(.354f,.295f,.415f),Iron,1,Quaternion.Euler(0,0,-k*29));
+            foreach(string limb in new[]{"Arm","Leg"})
+            foreach(string link in new[]{"A","B"})
+            {
+                bool arm=limb=="Arm",upper=link=="A";
+                V start=arm?new V(k*1.21f,3.99f,0):new V(k*.52f,2.14f,0);
+                V end=arm?new V(k*2.529f,2.85f,.75f):new V(k*.68f,.32f,.34f);
+                V joint=(start+end)*.5f+(arm?new V(k*.056f,-.238f,-.21f):V.forward*.34f);
+                V from=upper?start:joint,to=upper?joint:end;
+                var segment=Child(root,limb+i+link,(from+to)*.5f);
+                segment.localRotation=Quaternion.FromToRotation(V.up,to-from);
+                float width=arm?.84f:1.03f;
+                if(!upper)width*=.85f;
+                segment.localScale=new V(width,(to-from).magnitude+.18f,width);
+                Use(segment);
+                Oval(V.zero,new V(.51f,.548f,.545f),Iron);
+                Oval(new V(.085f*k,.046f,.211f),new V(.394f,.434f,.334f),Iron,1,Quaternion.Euler(0,0,18*k));
+                Oval(new V(-.192f*k,-.163f,.108f),new V(.312f,.278f,.362f),Iron,0);
+            }
+            var hand=Child(root,"Hand"+i,new V(k*2.529f,2.85f,.75f));
+            Use(hand);
+            Oval(V.zero,new V(.409f,.339f,.382f),Iron,1,Quaternion.Euler(0,0,-k*35));
+            for(int n=0;n<3;n++)Oval(new V((n-1)*.214f,-.127f,.196f),new V(.133f,.191f,.163f),Iron,0);
+            for(int j=0;j<5;j++)
+            {
+                bool thumb=j==4;
+                var finger=Child(hand,"Digit"+j,thumb?new V(-k*.323f,.036f,.174f):new V(k*(.163f+.074f*j),-.185f+.028f*j,.27f-.171f*j));
+                float len=thumb?.206f:.244f-.016f*Abs(1.5f-j);
+                for(int z=0;z<3;z++)
+                {
+                    Use(finger);
+                    Box(-V.up*(len*.47f),new V(thumb?.251f:.18f,len+.056f,thumb?.263f:.183f),.097f,z==0?0xa7968b:Brass);
+                    if(z<2)finger=Child(finger,z==0?"Tip":"End",new V(k*(thumb?-.048f:.026f),-len,.028f));
+                }
+            }
+            Use(Child(root,"Foot"+i,new V(k*.65f,.32f,.34f)));
+            Box(V.zero,new V(1.02f,.53f,1.28f),.224f,Iron);
+            Box(new V(0,-.211f,0),new V(1.08f,.2f,1.35f),.094f,Onyx);
+            for(int n=0;n<3;n++)Oval(new V((n-1)*.341f,-.045f,.521f+.082f*(1-n)),new V(.194f,.233f,.327f),Iron,0);
+        }
+    }
+
+    void Device(string key)
+    {
+        Use(root);
+        if(key=="Bar"||key=="Saw")Use(Child(root,"Drive"));
+        if(key=="Deck")
+        {
+            Box(new V(0,-.19f,0),new V(22,.33f,22),.08f,Onyx);
+            for(int x=-4;x<=4;x++)for(int z=-4;z<=4;z++)
+            {
+                int col=(x+z)%2==0?0x404653:0x353d46;
+                V p=new V(x*1.6f,-.052f,z*1.6f);
+                Box(p,new V(1.587f,.1f,1.587f),.023f,col);
+                if(lod==0 && (Abs(x)==2 || Abs(z)==2))
+                    for(int k=-3;k<=3;k++)Box(p+new V(.14f*k,.05f,0),new V(.055f,.005f,.66f),.002f,Onyx);
+            }
+            for(int i=0;i<4;i++){
+                var q=Quaternion.Euler(0,i*90,0);
+                for(int j=-4;j<=4;j++)
+                    Box(q*new V(.55f*j,.006f,2.48f),new V(.482f,.009f,.029f),.004f,0x1ffc57a,q);
+            }
+        }
+        if(key=="Wall")
+        {
+            Box(new V(0,3.75f,0),new V(8.39f,10,.73f),.116f,0x252c35);
+            for(int i=-2;i<=2;i++){
+                V p=new V(i*1.62f,3.84f,.39f);
+                Box(p,new V(1.59f,7.61f,.14f),.055f,i%2==0?0x363e47:0x242936);
+                Box(p+new V(0,1.72f,.09f),new V(.89f,1.34f,.18f),.069f,Onyx);
+                if(lod<2)for(int j=-4;j<=4;j+=lod+1)
+                    Box(p+new V(0,1.71f+j*.123f,.224f),new V(.81f,.05f,.094f),.019f,Iron);
+                Box(p+new V(0,.7f,.166f),new V(.92f,.061f,.08f),.02f,Ice);
+            }
+            for(int k=-1;k<=1;k+=2)
+            {
+                Box(new V(k*3.83f,3.6f,.42f),new V(.53f,9,.87f),.11f,Iron);
+                Box(new V(k*3.83f,2.7f,.861f),new V(.056f,3.69f,.085f),.02f,Gold);
+            }
+            Ring(new V(0,1.55f,.51f),1.28f,.12f,Iron,Quaternion.Euler(90,0,0));
+            Ring(new V(0,1.55f,.523f),1.09f,.02f,Gold,Quaternion.Euler(90,0,0));
+        }
+        if(key=="Conduit")
+        {
+            for(int j=0;j<3;j++){
+                var q=Quaternion.Euler(0,0,90);
+                var p=new V(0,6.79f+j*.41f,.73f);
+                Box(p,new V(8.31f,.32f,.32f),.156f,j==1?0x76462f:Iron);
+                if(lod<2)for(int k=-2;k<=2;k++)Ring(p+V.right*k*1.59f,.18f,.038f,Onyx,q);
+            }
+            if(lod<2)for(int j=0;j<2;j++)
+                for(int i=-8;i<8;i++){
+                    V Wire(int k)=>new V(k*.48f,3.41f+.029f*k*k-j*.24f,.96f);
+                    Link(Wire(i),Wire(i+1),.031f,Onyx);
+                }
+        }
+        if(key=="Shell")
+        {
+            Oval(new V(0,.072f,-.085f),new V(.298f,.217f,.381f),0x101524,2);
+            for(int i=-1;i<=1;i+=2)
+            {
+                Oval(new V(i*.13f,.118f,-.083f),new V(.167f,.189f,.338f),0x293343,2);
+                if(lod<2)for(int j=-1;j<=1;j++)
+                    Link(new V(i*(.12f+j*.033f),.266f,-.285f),new V(i*(.14f+j*.037f),.269f,.112f),.008f,Onyx);
+            }
+        }
+        if(key=="Saw")
+        {
+            Oval(V.zero,new V(.287f,.052f,.287f),Iron,2);
+            for(int j=0;j<14;j++)
+            {
+                var q=Quaternion.Euler(0,360f*j/14,0);
+                Box(q*V.forward*.292f,new V(.082f,.049f,.114f),.018f,Porcelain,q*Quaternion.Euler(0,28,0));
+            }
+            for(int i=-1;i<=1;i+=2)
+            {
+                Ring(V.up*(i*.033f),.213f,.014f,Brass);
+                for(int n=0;n<7;n++){
+                    var q=Quaternion.Euler(0,n*360f/7,0);
+                    Oval(q*new V(0,i*.052f,.156f),new V(.02f,.013f,.045f),Brass,0,q*Quaternion.Euler(0,21,0));
+                }
+                Ring(V.up*(i*.052f),.1f,.017f,Onyx);
+                Oval(V.up*(i*.046f),new V(.079f,.043f,.079f),Brass);
+            }
+        }
+        if(key=="Bar")
+        {
+            Box(V.zero,new V(5.3f,.24f,.21f),.04f,0x885638);
+            for(int i=-1;i<=1;i+=2)
+            {
+                Box(V.forward*(i*.097f),new V(5.12f,.073f,.046f),.021f,Iron);
+                Box(V.right*(i*2.52f),new V(.28f,.3f,.265f),.083f,Onyx);
+                for(int j=-4;j<=4;j++){
+                    Box(new V(j*.54f,0,i*.128f),new V(.096f,.096f,.034f),.01f,Brass,Quaternion.Euler(0,0,45));
+                }
+                for(int j=1;j<=4;j++)Box(V.right*(i*.52f*j),new V(.093f,.265f,.238f),.019f,Brass);
+            }
+        }
+        if(key=="Emitter")
+        {
+            Box(V.zero,new V(.89f,.32f,.26f),.049f,0x48413a);
+            Box(new V(0,0,.098f),new V(.806f,.21f,.13f),.06f,Iron);
+            Box(new V(0,0,.154f),new V(.758f,.123f,.073f),.034f,Red);
+            for(int i=-1;i<=1;i+=2)
+            {
+                Use(root);
+                Ring(new V(i*.35f,0,.17f),.121f,.028f,Brass,Quaternion.Euler(90,0,0));
+                Box(new V(i*.35f,0,.16f),new V(.276f,.276f,.069f),.021f,Iron,Quaternion.Euler(0,0,45));
+                Oval(new V(i*.35f,0,.171f),V.one*.057f,Red);
+                Use(Child(root,"Shutter"+(i+1)/2,V.up*i*.053f));
+                Box(V.forward*.206f,new V(.71f,.091f,.034f),.015f,Iron);
+                for(int j=-2;j<=2;j++)Box(new V(j*.12f,0,.224f),new V(.049f,.049f,.012f),.005f,Brass,Quaternion.Euler(0,0,45));
+            }
+        }
+    }
+    static void Build(string key,int type)
+    {
+        string sheet=key=="Titan"?"Basalt":key=="Roach"||key=="Beetle"||key=="Shell"?"Elytra":key=="Wasp"||key=="Ant"?"Chitin":key=="Deck"||key=="Wall"?"FoundryFloor":"Mill";
+        coat=AssetDatabase.LoadAssetAtPath<Material>(dir+sheet+".mat");
+        var go=new GameObject(key);
+        var group=go.AddComponent<LODGroup>();
+        var levels=new LOD[3];
+        bool big=key=="Titan",bar=key=="Bar";
+        for(int i=0;i<3;i++)
+        {
+            var f=new TitanForge{root=go.transform,lod=i,id=key};
+            if(big)f.Titan();else if(type>=0)f.Insect(type);else f.Device(key);
+            var mesh=f.Finish(key+i);
+            var child=Child(go.transform,"LOD"+i);
+            Renderer renderer;
+            if(f.bones.Count>1)
+            {
+                var r=child.gameObject.AddComponent<SkinnedMeshRenderer>();
+                r.sharedMesh=mesh;r.rootBone=f.root;r.bones=f.bones.ToArray();
+                r.quality=SkinQuality.Bone4;
+                r.localBounds=big?new Bounds(new V(0,2,3),new V(15,10,18)):type>=0?new Bounds(V.zero,V.one*1.63f):mesh.bounds;
+                renderer=r;
+            }
+            else
+            {
+                child.gameObject.AddComponent<MeshFilter>().sharedMesh=mesh;
+                renderer=child.gameObject.AddComponent<MeshRenderer>();
+            }
+            renderer.sharedMaterial=coat;renderer.shadowCastingMode=ShadowCastingMode.Off;
+            renderer.receiveShadows=false;renderer.lightProbeUsage=LightProbeUsage.Off;
+            bool bay=key=="Wall"||key=="Conduit";
+            levels[i]=new LOD(bay?(i==0?.61f:i==1?.26f:.001f):i==0?(big?.67f:bar?.71f:.2f):i==1?(big?.34f:bar?.42f:.092f):.001f,new[]{renderer});
+        }
+        group.SetLODs(levels);group.size=key=="Deck"?16:key=="Wall"||key=="Conduit"?8:big?5.6f:bar?5.3f:key=="Shell"?.95f:1;
+        group.localReferencePoint=key=="Wall"||key=="Conduit"?V.up*4:big?V.up*2.7f:V.zero;
+        PrefabUtility.SaveAsPrefabAsset(go,dir+key+".prefab");
+        Object.DestroyImmediate(go);
+    }
+    public static void Relics(){
+        foreach(var key in new[]{"Saw","Bar","Emitter"})Build(key,-1);
+        AssetDatabase.SaveAssets();
+    }
+    public static void Run()
+    {
+        var mat=new Material(AssetDatabase.LoadAssetAtPath<Shader>(dir+"Mantle.shader"));
+        mat.SetTexture("_Relics",AssetDatabase.LoadAssetAtPath<Texture2D>(dir+"Relics.png"));
+        mat.SetTexture("_Grain",AssetDatabase.LoadAssetAtPath<Texture2D>(dir+"Fissure.png"));
+        mat.SetTexture("_Strata",AssetDatabase.LoadAssetAtPath<Texture2D>(dir+"Strata.png"));
+        AssetDatabase.CreateAsset(mat,dir+"Basalt.mat");
+        var hi=new TitanForge{root=new GameObject("High").transform,lod=-1,id="Titan"};
+        hi.Titan();hi.Finish("Sculpt");Object.DestroyImmediate(hi.root.gameObject);
+        Build("Titan",-1);
+        Debug.Log("StandingHeight "+AssetDatabase.LoadAssetAtPath<Mesh>(dir+"Titan0.asset").bounds.size.y);
+        AssetDatabase.SaveAssets();
+        Bake.Run(); PreviewHD.Run();
+    }
+}

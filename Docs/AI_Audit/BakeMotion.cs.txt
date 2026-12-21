@@ -1,0 +1,245 @@
+using UnityEngine;
+using UnityEditor;
+using System;
+using System.Collections.Generic;
+using static UnityEngine.Mathf;
+
+// Rebuild in an isolated Unity 6000.3 project with the animation module.
+public static class Bake
+{
+    static AnimationClip clip;
+    const string root="Route/", g="Route/Rig/", b="Route/Body/";
+    static void Begin(string name) => clip=new AnimationClip{name=name,frameRate=60};
+    static void Curve(string path,string field,float duration,Func<float,Vector3> sample,int count=30)
+    {
+        var keys=new Keyframe[3][];
+        for(int j=0;j<3;j++)keys[j]=new Keyframe[count+1];
+        for(int i=0;i<=count;i++)
+        {
+            float t=i*duration/count;
+            Vector3 p=sample(t);
+            for(int j=0;j<3;j++)keys[j][i]=new Keyframe(t,p[j]);
+        }
+        for(int j=0;j<3;j++)
+        {
+            var c=new AnimationCurve(keys[j]);
+            for(int i=0;i<=count;i++)c.SmoothTangents(i,0);
+            AnimationUtility.SetEditorCurve(clip,EditorCurveBinding.FloatCurve(path,typeof(Transform),field+"."+"xyz"[j]),c);
+        }
+    }
+    static void P(string path,float length,Func<float,Vector3> f,int n=30)=>Curve(path,"m_LocalPosition",length,f,n);
+    static void R(string path,float length,Func<float,Vector3> f,int n=30)=>Curve(path,"localEulerAnglesRaw",length,f,n);
+    static void S(string path,float length,Func<float,Vector3> f,int n=30)=>Curve(path,"m_LocalScale",length,f,n);
+    static float Ramp(float t,float a,float z)=>SmoothStep(0,1,InverseLerp(a,z,t));
+    static float Pulse(float t,float a,float z,float end)=>Ramp(t,a,z)*(1-Ramp(t,z,end));
+    static void Save(float contact=-1)
+    {
+        if(contact>0)AnimationUtility.SetAnimationEvents(clip,new[]{new AnimationEvent{time=contact,functionName="OpenHitbox"}});
+        AssetDatabase.CreateAsset(clip,"Assets/Motion/"+clip.name+".anim");
+    }
+
+    static void Enemy(string name,int species,bool bite)
+    {
+        Begin(name);
+        float length=bite?.85f:species switch{0=>.74f,1=>.48f,2=>.96f,_=>.24f};
+        float Step(float t)=>Sin(t*2*PI/length);
+        float lean=species switch{0=>25,1=>43,2=>16,_=>30};
+        R("Route/Body",length,t=>bite
+            ?new Vector3(lean*(-.63f*Pulse(t,0,.44f,.62f)+Ramp(t,.54f,.75f)),0,0)
+            :new Vector3(species==1?9*Step(t):3*Abs(Step(t)),species==3?8*Step(t):0,(species==2?4:7)*Step(t)));
+        P("Route/Body",length,t=>Vector3.up*(bite?-.043f*Pulse(t,0,.48f,.75f):.022f*Abs(Step(t))));
+        for(int i=0;i<2;i++)
+        {
+            int k=i*2-1;
+            R(b+"Tripod"+i,length,t=>new Vector3(0,k*Step(t)*(species==3?19:10),k*(bite?Ramp(t,.48f,.72f)*24:Step(t)*8)));
+            P(b+"Tripod"+i,length,t=>new Vector3(0,.045f*Max(0,k*Step(t)),.048f*k*Step(t)));
+            if(species==1)R(b+"Wing"+i,length,t=>new Vector3(0,0,32*k*Cos(t*PI*40)),RoundToInt(length*40));
+        }
+        R(b+"Skull",length,t=>new Vector3(4*Step(t),3*Step(t),0),12);
+        R(b+"Abdomen/Tail",length,t=>new Vector3(6*Step(t),4*Step(t),0),12);
+        R(b+"Abdomen",length,t=>new Vector3((bite?13:5)*Step(t),4*Step(t),0),14);
+        for(int i=0;i<6;i++)
+        {
+            int k=i<3?-1:1,group=(i%3+(k>0?1:0))%2;
+            string hip=b+"Tripod"+group+"/Hip"+i;
+            float Stride(float t)=>Sin(t*2*PI/length+group*PI);
+            R(hip,length,t=>new Vector3(0,k*7*Stride(t),k*7*Max(0,Stride(t))),12);
+            R(hip+"/Knee",length,t=>new Vector3(0,0,-k*(4+16*Max(0,Stride(t)))),12);
+            R(hip+"/Knee/Tarsus",length,t=>new Vector3(0,0,k*18*Max(0,Stride(t))),12);
+        }
+        for(int i=0;i<2;i++)
+        {
+            int k=i*2-1;
+            R(b+"Skull/Jaw"+i,length,t=>new Vector3(0,k*(bite?29*Pulse(t,.13f,.51f,.75f):6*Step(t)),0),12);
+            R(b+"Skull/Feeler"+i+"/End",length,t=>new Vector3(8*Step(t),k*9*Step(t),0),12);
+            if(species!=1)R(b+"Abdomen/Tail/Plate"+i,length,t=>new Vector3(0,0,k*3*Step(t)),12);
+            R(b+"Skull/Feeler"+i,length,t=>new Vector3(6*Step(t),k*11*Cos(t*2*PI/length),0),12);
+            if(species==1)R(b+"Wing"+i+"/Flex",length,t=>new Vector3(0,0,16*k*Sin(t*PI*40)),RoundToInt(length*80));
+        }
+        Save(bite?.75f:-1);
+    }
+    static void Boss(string name,int mode)
+    {
+        Begin(name);
+        bool patrol=mode==-1,open=mode==4,dead=mode==5;
+        bool attack=mode>=0 && mode<4;
+        float len=attack?1.57f:dead?2:open?3:2.4f;
+        float Lift(float t)=>attack?Pulse(t,0,.68f,1.04f):0;
+        float Plant(float t)=>Ramp(t,.21f,.76f)*(1-Ramp(t,1.09f,1.54f));
+        float Knee(float t)=>Ramp(t,.04f,.51f)*(1-Pow(Ramp(t,.76f,1),2))+.76f*Pulse(t,1.03f,1.27f,1.56f);
+        float Hit(float t)=>attack?Pulse(t,.74f,1,1.57f):0;
+        float Stride(float t)=>patrol?Sin(4*PI*t/len):0;
+        float Sway(float t)=>patrol?Sin(4*PI*t/len-.48f):0;
+        float Breath(float t)=>open?.022f*Sin(5*PI*t/len)+.013f*Sin(13*PI*t/len):.016f*Sin(2*PI*t/len);
+        float Rattle(float t)=>mode==0?Sin(65*t)*Pulse(t,.87f,1.03f,1.44f):0;
+        float Buckle(float t)=>dead?Pulse(t,.05f,.65f,1.51f):0;
+        float Bend(float t)=>open?Ramp(t,0,.35f)*Ramp(3-t,0,.36f):0;
+        float Fall(float t)=>dead?Pow(Ramp(t,.32f,1.38f),1.69f):0;
+        R("Route/Rig",len,t=>new Vector3(dead?-81*Fall(t)+6*Pulse(t,1.38f,1.52f,1.85f):0,0,dead?8*Fall(t):0),60);
+        P("Route/Rig",len,t=>Vector3.up*(1.07f*Fall(t)+(dead?.1f*Pulse(t,1.37f,1.51f,1.7f):0)),60);
+        P(g+"Torso",len,t=>new Vector3(mode==1?-.36f*Lift(t):.112f*Sway(t),.105f*Stride(t)*Stride(t)-.18f*Bend(t)-.64f*Buckle(t),.035f*Rattle(t)),48);
+        R(g+"Torso",len,t=>new Vector3(10*Bend(t)+13*Buckle(t)+2*Rattle(t)+(mode==0?-11*Lift(t):mode==1?-16*Lift(t):0)+Hit(t)*6,
+            mode==2?-39*Lift(t)+48*Hit(t):3*Stride(t),mode==1?4*Lift(t):2*Stride(t)),48);
+        S(g+"Torso",len,t=>new Vector3(1+(mode==0?.14f*Lift(t):.32f*Breath(t)),1+Breath(t),1));
+        R(g+"Torso/Spine/S1/S2/S3/S4/S5/S6/S7/S8/S9/S10/S11/Chest/Neck/Head",len,t=>new Vector3(mode==0?-39*Lift(t)+22*Hit(t):8*Bend(t),0,0));
+        S(g+"Torso/Spine/S1/S2/S3/S4/S5/S6/S7/S8/S9/S10/S11/Chest/Neck/Head/Mouth",len,t=>Vector3.one*(mode==0?.63f*Pulse(t,.12f,.79f,1.08f):0));
+        S(g+"Ripple",len,t=>Vector3.one*(1),60);
+        S(g+"Dust",len,t=>Vector3.one*(dead?Pulse(t,1.29f,1.58f,2):0),50);
+        for(int i=0;i<2;i++)
+        {
+            int j=i,k=i*2-1;
+            P(g+"Foot"+i,len,t=>{
+                float step=k*Stride(t);
+                var p=new Vector3(k*.68f+.38f*k*Buckle(t)-.325f*k*Cos(4*PI*t/len)*(patrol?1:0),
+                    .32f+.374f*Max(0,step),.34f+.13f*step);
+                if(mode!=1 || j==0)return p;
+                return Vector3.Lerp(p,new Vector3(0,.32f,5.8f),Plant(t))+Vector3.up*(1.68f*Knee(t));
+            },72);
+            R(g+"Foot"+i,len,t=>new Vector3(15*Max(0,k*Stride(t))+(mode==1 && j==1?14*Knee(t):0),k*6*Bend(t),0),48);
+            P(g+"Hand"+i,len,t=>{
+                var p=new Vector3(k*2.529f+.27f*k*Fall(t),2.85f-1.09f*Bend(t)-.43f*Buckle(t),.75f-Sway(t)*k*.45f+.42f*Bend(t));
+                if(mode==1)return p+new Vector3(k*.41f,.61f,-k*.88f)*Lift(t);
+                if(mode==0)return p+new Vector3(k*.69f,1.14f,0)*Lift(t);
+                if(mode==2 && j==0)
+                {
+                    float sweep=Ramp(t,.79f,1.21f);
+                    var arc=new Vector3(-2.65f+5.3f*sweep,1.57f,5.15f+.65f*Sin(PI*sweep));
+                    return Vector3.Lerp(p+new Vector3(-1,1,-.9f)*Lift(t),arc,Ramp(t,.56f,.8f)*(1-Ramp(t,1.21f,1.57f)));
+                }
+                if(mode==3)
+                {
+                    float drop=Pow(Ramp(t,.67f,1),3);
+                    return Vector3.Lerp(p,new Vector3(k*(1.25f-drop*.93f),4.8f-drop*4.07f,5.8f),
+                        Ramp(t,0,.64f)*(1-Ramp(t,1.1f,1.57f)));
+                }
+                return p;
+            },80);
+            R(g+"Hand"+i,len,t=>{
+                float brace=Pulse(t,.12f,.74f,1.53f);
+                if(mode==3){
+                    float palm=Ramp(t,.23f,.78f)*(1-Ramp(t,1.09f,1.52f));
+                    return new Vector3(-82*palm,-k*9*palm,k*6*Hit(t));
+                }
+                if(mode==2 && j==0)return new Vector3(-24*Hit(t),56*Hit(t)-35*Lift(t),-43*Hit(t));
+                return new Vector3(10*k*Sway(t)-18*brace+16*Bend(t),k*(12*brace+6*Stride(t)),
+                    k*(23*Fall(t)-9*brace+9*Hit(t)+4*Stride(t)));
+            },56);
+        }
+        // The stream job applies the frozen player offset with this same reach envelope.
+        P(g+"Reach",len,t=>new Vector3(mode switch{
+            1=>Plant(t),2=>Ramp(t,.56f,.8f)*(1-Ramp(t,1.21f,1.57f)),
+            3=>Ramp(t,0,.64f)*(1-Ramp(t,1.1f,1.57f)),_=>0},mode==1?Knee(t):0,mode==3?47*Lift(t)+69*Hit(t):mode==2?32*Hit(t)-23*Lift(t):13*Lift(t)+6*Sway(t)),80);
+        string spine=g+"Torso/Spine",chest=g+"Torso/Spine/S1/S2/S3/S4/S5/S6/S7/S8/S9/S10/S11/Chest";
+        R(g+"Torso/Pelvis",len,t=>new Vector3(0,-6*Stride(t),mode==1?7*Lift(t):0));
+        R(spine,len,t=>new Vector3(3*Bend(t),mode==2?-7*Lift(t):0,2*Stride(t)));
+        string axis=spine;
+        for(int j=1;j<=11;j++){
+            axis+="/S"+j;
+            R(axis,len,t=>new Vector3(.28f*Bend(t),mode==2?-.64f*Lift(t):0,.16f*Stride(t)),14);
+        }
+        for(int j=0;j<8;j++){
+            int k=j;
+            R(chest+"/Plate"+j,len,t=>new Vector3(2.4f*Sin(t*PI*2/len+k*.36f),0,5*Lift(Max(0,t-k*.014f))+2.6f*Rattle(t-k*.011f)),42);
+        }
+        R(chest,len,t=>new Vector3(mode==0?-6*Lift(t):0,5*Stride(t),0));
+        R(chest+"/Neck",len,t=>new Vector3(mode==0?-8*Lift(t):5*Bend(t),-4*Stride(t),0));
+        R(chest+"/Neck/Head/Jaw",len,t=>new Vector3(mode==0?37*Pulse(t,.25f,.99f,1.43f):0,0,0));
+        for(int i=0;i<2;i++)
+        {
+            int k=i*2-1;
+            R(chest+"/Shoulder"+i,len,t=>new Vector3(9*k*Sway(t),mode==2?28*(Hit(t)-Lift(t)):0,k*Lift(t)*(mode==3?27:10)+k*12*Fall(t)));
+            for(int j=0;j<5;j++)
+            {
+                string digit=g+"Hand"+i+"/Digit"+j;
+                bool thumb=j==4;
+                float fan=1.5f-j;
+                float Grip(float t){
+                    float load=Pulse(t,.03f,.64f,1.45f);
+                    float clench=Pulse(t,.74f,1.03f,1.55f);
+                    float rest=.29f+.04f*j+.055f*k*Stride(t)+Breath(t)*2;
+                    return Clamp01(rest+(mode==3?-.52f*load-.19f*clench:mode==2?.49f*load+.34f*clench:
+                        mode==0?-.32f*load+.27f*clench:.32f*load+.2f*clench)-.25f*Fall(t));
+                }
+                R(digit,len,t=>thumb?new Vector3(-24+18*Grip(t),k*29,k*(4+23*Grip(t))):
+                    new Vector3(-fan*(4+6*(1-Grip(t))),k*fan*2,-k*(6+36*Grip(t))),40);
+                R(digit+"/Tip",len,t=>new Vector3(thumb?14:0,0,k*(thumb?35:-63)*Grip(Max(0,t-.022f))),40);
+                R(digit+"/Tip/End",len,t=>new Vector3(thumb?9:0,0,k*(thumb?24:-44)*Grip(Max(0,t-.04f))),40);
+            }
+        }
+        Save(attack?1:-1);
+    }
+
+    static void Hazard(int i)
+    {
+        Begin(new[]{"SawRun","BarRun","LaserRun"}[i]);
+        const float len=2.45f;
+        for(int j=0;j<2;j++)
+        {
+            S("Route/Guide"+j,len,t=>new Vector3(i==1?.038f:.76f,.006f,5)*Pulse(t,0,.5f,1.08f));
+            if(i==2)
+            {
+                S("Route/Light"+j,len,t=>new Vector3(.76f,.036f+.16f*Pulse(t,.64f,1,1.17f),5)*
+                    Ramp(t,0,.17f)*(1-Ramp(t,1,1.15f)));
+                S("Route/Live"+j,len,t=>new Vector3(.76f,.09f,5.24f)*(.65f+.35f*Ramp(t,.82f,1)),96);
+            }
+        }
+        if(i!=2)
+        {
+            P("Route/Carrier",len,t=>new Vector3(0,i==1?1.51f*(1-Ramp(t,2,2.18f))+.13f*Ramp(t,2,2.18f)+.05f*Pulse(t,2.18f,2.23f,2.32f):.29f,
+                -3.1f+6.2f*Clamp01(t-1)),98);
+            S("Route/Carrier/Glow",len,t=>Vector3.one*Pulse(t,0,.83f,1.24f));
+            if(i==1)S("Route/Carrier/Sparks",len,t=>Vector3.one*Pulse(t,2.14f,2.29f,2.45f),75);
+        }
+        if(i==1)R("Route/Carrier/Bar/Drive",len,t=>new Vector3(0,0,1.2f*Pulse(t,2.13f,2.2f,2.31f)),72);
+        for(int j=0;j<2;j++){
+            if(i==0)P("Route/Carrier/Hub"+j+"/Saw/Drive",len,t=>Vector3.up*(.012f*Sin(65*t)*Pulse(t,1.9f,2,2.3f)),88);
+            if(i==2)for(int side=-1;side<=1;side+=2)for(int k=0;k<2;k++){
+                int sign=k*2-1;
+                P("Route/Emitters"+j+"/Lens"+side+"/Shutter"+k,len,t=>Vector3.up*sign*(.053f+.086f*Ramp(t,.25f,.91f)*(1-Ramp(t,2,2.38f))));
+            }
+        }
+        Save(1);
+    }
+    public static void Run()
+    {
+        if(!AssetDatabase.IsValidFolder("Assets/Motion"))AssetDatabase.CreateFolder("Assets","Motion");
+        int i=0;
+        foreach(string n in new[]{"Roach","Wasp","Beetle","Ant"}){Enemy(n,i,false);Enemy(n+"Bite",i++,true);}
+        Begin("Overturn");
+        R("Route/Body",.46f,t=>new Vector3(0,0,174*Ramp(t,0,.31f)+14*Pulse(t,.31f,.36f,.46f)));
+        P("Route/Body",.46f,t=>Vector3.up*(.22f*Pulse(t,0,.14f,.37f)-.11f*Ramp(t,.19f,.42f)));Save();
+        i=-1;
+        foreach(string n in new[]{"Patrol","Roar","Kick","Sweep","Clap","Open","Collapse","Rest"})Boss(n,i++);
+        for(i=0;i<3;i++)Hazard(i);
+        Begin("Hover");
+        P("Ion sidearm",4,t=>Vector3.up*(.017f*Sin(t*PI)));
+        R("Induction halo",4,t=>Vector3.up*t*90);Save();
+        Begin("Held");P("Ion sidearm",1,t=>Vector3.zero,2);Save();
+        Begin("Levitate");
+        P("Prism",12,t=>Vector3.up*(.82f+.065f*Sin(t*PI*2/3)),72);
+        R("Prism",12,t=>Vector3.up*t*30);Save();
+        AssetDatabase.SaveAssets();
+        Debug.Log("Motion bake complete");
+    }
+}
+

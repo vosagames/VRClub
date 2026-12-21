@@ -1,0 +1,89 @@
+using UnityEngine;
+using UnityEditor;
+using static System.Math;
+using System.Threading.Tasks;
+using System.IO;
+
+// Offline, periodic high-resolution displacement grid. Project the two height
+// derivatives, microsurface roughness and cavity mask to a shared RGBA sheet.
+public static class Relief
+{
+    const string dir="Assets/Resources/Expedition/HD/";
+    static float H(int x,int y,int n){
+        uint v=unchecked((uint)(((x+n)%n)*92837111 ^ ((y+n)%n)*689287499));
+        v=unchecked((v^(v>>13))*1274126177u);
+        return (v&65535)/65535f;
+    }
+    static float Noise(float u,float v,int n){
+        float x=u*n,y=v*n; int i=(int)Floor(x),j=(int)Floor(y);
+        float a=x-i,b=y-j;a=a*a*(3-2*a);b=b*b*(3-2*b);
+        return (1-b)*((1-a)*H(i,j,n)+a*H(i+1,j,n))+b*((1-a)*H(i,j+1,n)+a*H(i+1,j+1,n));
+    }
+    static float Sat(float f)=>Max(0,Min(1,f));
+    static byte B(float f)=>(byte)(255*Sat(f));
+    static void Sheet(string name,int n,int kind){
+        var z=new float[n*n];var pixels=new Color32[n*n];
+        int m=n/2048;
+        Parallel.For(0,n,y=>{
+            for(int x=0;x<n;x++){
+                int i=y*n+x;
+                float u=(float)x/n,v=(float)y/n;
+                float grain=H(x,y,n),f=Noise(u,v,327*m),g=Noise(u,v,73*m),w=Noise(u,v,13*m);
+                float rough,mask,depth;
+                if(kind==0){
+                    int k=9*m;
+                    float a=u*k+.12f*(g-.5f)+.32f*(w-.5f)+.018f*f,b=v*k+.23f*(Noise(v,u,27*m)-.5f)+.06f*f;
+                    float r=9,t=9;
+                    for(int dx=-1;dx<2;dx++)for(int dy=-1;dy<2;dy++){
+                        int p=(int)Floor(a)+dx,q=(int)Floor(b)+dy;
+                        float ax=p+.12f+.76f*H(p,q,k)-a,ay=q+.12f+.76f*H(q,p+7,k)-b;
+                        float d=ax*ax+ay*ay;
+                        if(d<r){t=r;r=d;}else t=Min(t,d);
+                    }
+                    float gap=(float)(Sqrt(t)-Sqrt(r));
+                    mask=Sat(1-gap/(.013f+.046f*w))*(.55f+.45f*g);
+                    depth=-4.3f*Sat(1-gap/.106f)-2*mask+1.6f*f+3*g+grain*.63f;
+                    rough=.35f+f*.32f+.23f*w;
+                }else if(kind==1){
+                    float cut=Sat((.055f-Abs(f-.5f))*17)*Sat(2*g-.76f);
+                    mask=Sat((grain-.92f)*12)*.42f+cut*.34f;
+                    depth=.25f*f+.1f*grain-.65f*mask+.15f*(float)Sin(2*PI*(m*97*u+g));
+                    rough=.17f+.45f*w+.12f*f+mask*.29f;
+                }else{
+                    float scratch=Sat(1-Abs(Noise(u,v*7,86*m)-.5f)*74)*Sat(w*2-.5f);
+                    mask=Sat((g*.42f+w*.53f+f*.23f-.76f)*6);
+                    depth=grain*.18f+f*.27f+mask*.92f-scratch*.85f;
+                    rough=.21f+.41f*f+.25f*mask+.18f*scratch;
+                }
+                z[i]=depth;pixels[i]=new Color32(0,0,B(rough),B(mask));
+            }
+        });
+        Parallel.For(0,n,y=>{
+            for(int x=0;x<n;x++){
+                int i=y*n+x;
+                float dx=z[y*n+((x-1)&(n-1))]-z[y*n+((x+1)&(n-1))];
+                float dy=z[((y-1)&(n-1))*n+x]-z[((y+1)&(n-1))*n+x];
+                float scale=.5f/(float)Sqrt(4+dx*dx+dy*dy);
+                float cavity=0;
+                for(int d=1;d<=16;d*=2)cavity+=Max(0,(z[y*n+((x+d)&(n-1))]+z[y*n+((x-d)&(n-1))]+z[((y+d)&(n-1))*n+x]+z[((y-d)&(n-1))*n+x])*.25f-z[i])/d;
+                pixels[i].r=B(.5f+dx*scale);pixels[i].g=B(.5f+dy*scale);
+                pixels[i].a=Max(pixels[i].a,B(Min(.31f,cavity*.2f)));
+            }
+        });
+        var tex=new Texture2D(n,n,TextureFormat.RGBA32,false,true);tex.SetPixels32(pixels);tex.Apply();
+        string path=dir+name+".png";
+        File.WriteAllBytes(path,tex.EncodeToPNG());Object.DestroyImmediate(tex);
+        AssetDatabase.ImportAsset(path);
+        var importer=(TextureImporter)AssetImporter.GetAtPath(path);
+        importer.sRGBTexture=false;importer.mipmapEnabled=true;importer.maxTextureSize=n;
+        importer.wrapMode=TextureWrapMode.Repeat;importer.filterMode=FilterMode.Trilinear;
+        importer.textureCompression=TextureImporterCompression.CompressedHQ;
+        var p=importer.GetPlatformTextureSettings("Android");p.overridden=true;p.maxTextureSize=n;
+        p.format=TextureImporterFormat.ASTC_6x6;importer.SetPlatformTextureSettings(p);importer.SaveAndReimport();
+        Debug.Log("Sheet "+name);
+    }
+    public static void Run(){
+        Sheet("Basalt",4096,0);Sheet("Elytra",4096,1);Sheet("Chitin",2048,1);
+        Sheet("Mill",2048,2);Sheet("FoundryFloor",4096,2);
+    }
+}

@@ -1,0 +1,293 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Text.Json;
+using VRClub.Expedition;
+using UnityEngine;
+class CampaignTests
+{
+ static readonly JsonSerializerOptions json=new(){IncludeFields=true,IgnoreReadOnlyProperties=true};
+ static void Assert(bool ok,string name){if(!ok)throw new Exception(name);}
+ static Rules Load()=>JsonSerializer.Deserialize<Rules>(File.ReadAllText("Expedition.json"),json);
+ static ExpeditionRules Start(int count){
+  var e=new ExpeditionRules(Load(),0);
+  for(int i=0;i<count;i++){e.Add(2+i);var p=e.S.Find(2+i);p.eye=new Vector3((i%2==0?1:-1)*1.24f,1.6f,(i<2?-1:1)*1.24f);p.tracked=true;}
+  return e;
+ }
+ // Stand-in for Unity animation callbacks in the pure rules run.
+ static void Markers(ExpeditionRules e,float t){
+  var r=e.S;
+  if(r.phase==Phase.Defence){
+   foreach(var b in r.insects)if(t>=b.Impact)e.Contact(b.id,b.start,t);
+  }
+  if(r.phase==Phase.Passage){
+    for(int bit=1;bit<=4;bit*=2)
+     if(t>=r.Launch(bit) && t<r.Launch(bit)+r.Travel(bit))e.Contact(bit,r.since,t);
+  }
+  if(r.phase==Phase.Windup && t>=r.until)e.Contact(r.attack,r.since,t);
+ }
+ static void CheckInsectProgression(){
+  var cfg=Load();
+  for(int n=1;n<=4;n++){
+   int[] hp=new int[4];
+   float growth=0;
+   int count=0,total=0;
+   for(int wave=0;wave<cfg.waves.Length;wave++){
+    var rules=Start(n);var state=rules.S;
+    state.wave=wave;state.phase=Phase.Prepare;state.until=0;
+    rules.Step(0);
+    for(int i=0;i<cfg.waves[wave].packs;i++)rules.Step(1+3*i);
+    Assert(state.cursor==cfg.waves[wave].packs,"packs");
+    var bugs=state.insects;
+    int shields=bugs.Count(b=>b.Barrier);
+    Assert(shields==cfg.waves[wave].barriers && (wave>=3 || shields==0),"barrier schedule");
+    Assert(bugs.Where(b=>b.Barrier).GroupBy(b=>b.start).All(g=>g.Count()==1),"shielded swarm");
+    Assert(bugs.All(b=>b.hp==b.hpMax && b.shell==b.shellMax && b.growth>growth && b.growth<=1.361f),"growth cap");
+    growth=bugs[0].growth;
+    foreach(var b in bugs.GroupBy(x=>x.kind).Select(group=>group.First())){
+     Assert(b.hp>=hp[(int)b.kind],"HP progression");
+     hp[(int)b.kind]=b.hp;
+    }
+    count+=shields;total+=bugs.Count;
+    var target=bugs.FirstOrDefault(b=>b.Barrier);
+    if(target==null)continue;
+    var copy=JsonSerializer.Deserialize<Insect>(JsonSerializer.Serialize(target,json),json);
+    Assert(copy.Barrier && copy.Radius==target.Radius && copy.shell==target.shell,"shield snapshot");
+    bugs.Clear();bugs.Add(target);
+    var shooter=state.players[0];
+    int intact=target.hp;
+    float t=target.start;
+    for(int j=0;j<20 && target.Barrier;j++,t+=.21f){
+     Assert(rules.Shoot(shooter.actor,shooter.eye,(target.At(t)-shooter.eye).normalized,t,t),"shielded hit");
+     Assert(target.hp==intact && shooter.points==0,"barrier absorbs hit");
+    }
+    Assert(!target.Barrier && target.shell==0,"break");
+    rules.Shoot(shooter.actor,shooter.eye,(target.At(t)-shooter.eye).normalized,t,t);
+    Assert(target.hp<intact,"damage after barrier");
+   }
+   Console.WriteLine($"{n}p shields {count}/{total}, last wave HP {string.Join(",",hp)}, size {growth:F2}");
+  }
+ }
+ static void CheckPassage(){
+  var trial=Start(2);var s=trial.S;
+  s.level=1;s.phase=Phase.Prepare;s.until=0;
+  var first=s.players[0];var other=s.players[1];
+  first.eye=other.eye=new Vector3(1.22f,1.6f,0);
+  trial.Step(0);
+  float impact=s.Launch(1)+s.Travel(1)*.5f;
+  Assert(s.GuardWindow(first.eye,impact-.4f) && !s.GuardWindow(Vector3.zero,impact-.4f),"local guard prompt");
+  Assert(!trial.Guard(first.actor,s.run-1,impact-.5f),"stale input");
+  trial.Contact(1,s.since,s.Launch(1));
+  Assert(trial.Guard(first.actor,s.run,impact-.5f) && !trial.Guard(first.actor,s.run,impact-.4f),"charge once");
+  trial.Step(impact);
+  Assert(first.hp==100 && first.deflected==impact && other.hp<100,"personal guard");
+  trial.Step(s.until);
+  Assert(first.charge==0,"no refund for parry");
+  for(int n=1;n<=3;n++){
+   if(s.phase==Phase.Prepare)trial.Step(s.until);
+   for(int bit=1;bit<=4;bit*=2)if((s.mask&bit)!=0){
+    var across=Vector3.Cross(Vector3.up,s.Approach(bit));
+    first.eye=across*2.35f+Vector3.up;
+    trial.Contact(bit,s.since,s.Launch(bit));
+    trial.Step(s.Launch(bit)+s.Travel(bit)*.5f);
+   }
+   trial.Step(s.until);
+   Assert(first.charge==n,"clean sequence recharges");
+  }
+  var cfg=Load();
+  var pass=Start(1);s=pass.S;s.level=1;s.phase=Phase.Prepare;s.until=0;
+  var modes=new HashSet<Formation>();
+  int series=0,hazards=0;float duration=0;
+  while(s.level==1 && series<100){
+   pass.Step(s.until);
+   if(s.phase!=Phase.Passage)continue;
+   modes.Add(s.formation);
+   series++;duration=s.until;
+   if((s.mask&5)==5)Assert(s.Launch(4)+s.Travel(4)<=s.Launch(1) ||
+      s.Launch(1)+s.Travel(1)<=s.Launch(4),"no overlapping lateral damage");
+   for(int bit=1;bit<=4;bit*=2){
+    if((s.mask&bit)==0)continue;
+    hazards++;
+    Assert(s.Launch(bit)>=s.since+Round.Warning-.001f &&
+      s.Launch(bit)+s.Travel(bit)+Round.Dissolve<=s.until+.001f,"warning and tail");
+    var axis=s.Approach(bit);var across=Vector3.Cross(Vector3.up,axis);
+    Assert(s.InLane(across*s.LaneCenter(bit,0)+Vector3.up*1.6f,bit),"lane orientation");
+    if(bit!=2)Assert(!s.InLane(across*2.28f,bit),"room for dodge");
+   }
+  }
+  Assert(s.level==2 && series==cfg.lanes.Sum(w=>w.patterns.Length) && modes.Count==5,"full passage");
+  Console.WriteLine($"Passage: {series} sequences, {hazards} attacks, {duration:F1}s / personal guard, charge and timing OK");
+ }
+ static void Main(){
+  CheckPassage();
+  CheckInsectProgression();
+  var shop=Start(2);
+  var match=shop.S;
+  var a1=match.players[0];var a2=match.players[1];
+  match.phase=Phase.Defence;
+  var dummy=new Insect{kind=Species.Roach,hp=30,start=0,duration=15,from=Vector3.forward*3,to=Vector3.forward*3,death=-1};
+  match.insects.Add(dummy);
+  Assert(!shop.Shoot(a1.actor,a1.eye,(dummy.from-a1.eye).normalized,1,1,true),"single hand only");
+  Assert(shop.Shoot(a1.actor,a1.eye,(dummy.from-a1.eye).normalized,1,1),"first hit");
+  Assert(!shop.Shoot(a1.actor,a1.eye,(dummy.from-a1.eye).normalized,1.02f,1.02f),"cadence");
+  shop.Shoot(a2.actor,a2.eye,(dummy.from-a2.eye).normalized,1,1);
+  shop.Shoot(a1.actor,a1.eye,(dummy.from-a1.eye).normalized,2,2);
+  Assert(a1.kills==0 && a1.points==0 && a2.kills==1 && a2.points==28,"last hit exactly once");
+  match.phase=Phase.Shop;match.wave=2;match.since=3;match.until=23;
+  Assert(!shop.Buy(a1.actor,1,3,4) && !shop.Buy(a2.actor,6,3,4),"reject bad purchase");
+  a1.points=600;
+  Assert(shop.Buy(a1.actor,1,3,5) && shop.Buy(a1.actor,3,3,5) && a1.points==5 && a2.points==28,"independent wallet");
+  Assert(shop.Buy(a1.actor,0,3,6) && shop.Buy(a1.actor,3,3,6) && a1.points==5,"no refund or duplicate charge");
+  Assert(shop.Buy(a1.actor,-1,3,6),"first ready");
+  shop.Step(7);Assert(match.phase==Phase.Shop,"wait for others");
+  shop.Step(23);Assert(match.wave==3 && match.phase==Phase.Prepare,"timeout");
+  shop.RestartStage(2,24);shop.Step(29);shop.Step(34);
+  Assert(match.level==2 && a1.tier==3 && !shop.Buy(a1.actor,1,match.since,35),"boss loadout locked");
+  Console.WriteLine("Last hit, wallets, cooldown, ready, timeout, boss lock OK");
+  var test=Start(1);
+  var r0=test.S;
+  r0.phase=Phase.Windup;r0.level=2;r0.factor=1;r0.since=5;r0.until=6;
+  r0.players[0].eye=Vector3.up*1.6f;
+  test.Step(6);test.Contact(0,4,6);test.Contact(0,5,5.3f);
+  Assert(r0.players[0].hp==100 && r0.phase==Phase.Windup,"timer, stale or early attack");
+  test.Contact(0,5,6);test.Contact(0,5,6);
+  test.Step(6.7f);
+  Assert(r0.players[0].hp==100 && r0.phase==Phase.Impact,"no instant roar");
+  r0.players[0].eye=Vector3.up*.8f;
+  test.Step(7.11f);test.Step(7.12f);
+  Assert(r0.players[0].hp==50 && r0.phase==Phase.Impact,"one event, one hit");
+  var evade=Start(2);var arena=evade.S;
+  arena.phase=Phase.Windup;arena.level=2;arena.factor=1;arena.since=1;arena.until=2;
+  evade.Contact(0,1,2);
+  arena.players[0].eye=Vector3.right*.85f;
+  arena.players[1].eye=Vector3.zero;
+  evade.Step(3.8f);
+  Assert(arena.players[0].hp==100 && arena.players[1].hp==50,"sidestep and skipped frame");
+  arena.phase=Phase.Windup;arena.attack=3;arena.since=4;arena.until=5;
+  evade.Contact(3,4,5);evade.Step(5.6f);
+  Assert(arena.phase==Phase.Recover && arena.attack==3,"recover without scheduling roar");
+  evade.Contact(0,arena.since,6);evade.Step(6.4f);
+  Assert(arena.phase==Phase.Exposed,"open after recovery");
+  Console.WriteLine("Contact guards OK");
+  foreach(int bit in new[]{1,2,4})
+  foreach(int side in new[]{0,1,2,3}){
+   var trial=Start(2);var room=trial.S;
+   room.level=1;room.phase=Phase.Passage;room.since=10;room.until=25;
+   room.side=side;room.lane=.68f;room.bias=.68f;room.speed=2;room.mask=bit;room.factor=1;
+   var still=room.players[0];var safe=room.players[1];
+   still.eye=Vector3.up*1.6f;
+   safe.eye=Vector3.Cross(Vector3.up,room.Direction)*2.1f+Vector3.up*1.1f;
+   float launch=room.Launch(bit),duration=room.Travel(bit);
+   Assert(launch==11.5f && Round.Visibility(-1,duration)==1 && Round.Visibility(-.01f,duration)==1,"one-second hold");
+   trial.Contact(bit,10,launch-.1f);trial.Step(launch-.03f);
+   Assert(still.hp==100 && room.armed==0,"no early damage");
+   trial.Contact(bit,10,launch);
+   trial.Step(launch+(bit==4?.02f:duration*.45f));
+   Assert(still.hp==(bit==2?100:78),"saw edge or laser on stationary player");
+   trial.Step(launch+duration*.51f);trial.Step(launch+duration+.01f);
+   Assert(still.hp==78 && safe.hp==100 && room.armed==0,"single contact, dodge and disarm");
+   Assert(Round.Visibility(duration+.5f,duration)>0 && Round.Visibility(duration+1,duration)==0,"dissolve");
+  }
+  Console.WriteLine("Stationary targets / four directions / hold / damage / dissolve OK");
+  var empty=Start(0);empty.Step(5);empty.Step(10);empty.Step(10.01f);
+  Assert(empty.S.phase==Phase.Defence && empty.S.insects.Count==1,"zero-player start");
+  Console.WriteLine("Zero-player start OK");
+  var preview=Start(1);
+  float t0=0;
+  foreach(int stage in new[]{0,2,1,1,2,0}){
+    preview.RestartStage(stage,t0);
+    var r=preview.S;
+    Assert(r.level==stage && r.phase==Phase.Transfer && r.wave==0 && r.insects.Count==0 && r.attack==0,"clean preview");
+    preview.Step(t0+5);preview.Step(t0+10);preview.Step(t0+10.01f);
+    Assert(r.phase==new[]{Phase.Defence,Phase.Passage,Phase.Patrol}[stage],"selected stage");
+    if(stage==2)Assert(r.boss>0,"boss restored");
+    r.players[0].hp=0;
+    t0+=11;
+  }
+  preview.Remove(2);preview.Add(3);preview.RestartStage(0,t0);
+  Assert(preview.S.Find(2)==null && preview.S.Find(3).hp>0 && preview.S.level==0,"leave solo preview");
+  Console.WriteLine("Solo stage jumps, restart and player replacement OK");
+  foreach(int n in new[]{1,2,3,4}){
+   var e=Start(n);var s=e.S;
+   int shops=0,openings=0;float lastOpen=-1;
+   var levels=new HashSet<int>();var waves=new HashSet<int>();var lanes=new HashSet<int>();var bugs=new HashSet<Species>();var moves=new HashSet<int>();
+   var joins=new HashSet<Phase>();
+   for(int frame=0;frame<50000 && s.phase!=Phase.Won;frame++){
+    float t=frame*.025f;
+    e.Step(t);Markers(e,t);
+    if(joins.Add(s.phase)){
+      var r=JsonSerializer.Deserialize<Round>(JsonSerializer.Serialize(s,json),json);
+      Assert(r.phase==s.phase && r.boss==s.boss && r.insects.Count==s.insects.Count && r.players.Count==n,"snapshot");
+    }
+    if(s.phase==Phase.Shop){
+     shops++;
+     Assert(s.level==0 && (s.wave+1)%3==0,"shop cadence");
+     foreach(var user in s.players){
+      int tier=user.unlocked;
+      for(int k=tier+1;k<6;k++)if(Arsenal.Price[k]-Arsenal.Price[user.unlocked]<=user.points)tier=k;
+      Assert(!e.Buy(user.actor,5,s.since-1,t),"stale");
+      Assert(e.Buy(user.actor,tier,s.since,t) && e.Buy(user.actor,-1,s.since,t),"buy");
+      Assert(!e.Buy(user.actor,0,s.since,t),"ready lock");
+     }
+    }
+    if(s.phase==Phase.Exposed && s.since!=lastOpen){openings++;lastOpen=s.since;}
+    if(s.phase==Phase.Transfer)levels.Add(s.level);
+    if(s.phase==Phase.Defence)waves.Add(s.wave);
+    if(s.phase==Phase.Passage)lanes.Add(s.wave);
+    if(s.phase==Phase.Windup){moves.Add(s.attack);Assert(s.until-s.since>=.5f&&s.until-s.since<=1.01f,"timing");}
+    if(s.level==2)Assert(s.Giant(t).magnitude>5.7f,"perimeter");
+    foreach(var p in s.players){
+      if(s.phase==Phase.Passage)p.eye=new Vector3(1.88f,1.1f,1.88f);
+      if(s.level==2){p.eye=new Vector3((p.actor%2==0?1:-1)*1.2f,1.12f,(p.actor<4?1:-1)*1.2f);if((s.phase==Phase.Windup || s.phase==Phase.Impact) && s.InStrike(p.eye))p.eye+=Vector3.Cross(Vector3.up,s.attack==0?s.WaveAxis:s.Radial)*1.35f;}
+      if(frame%(int)Math.Ceiling(Arsenal.Interval(p.tier)/.025-0.001)!=0)continue;
+      if(s.insects.Count>0){
+       var b=s.insects.FirstOrDefault(x=>x.death<0);
+       if(b==null)continue;
+       bugs.Add(b.kind);
+       int hp=b.hp,armor=b.shell;
+       e.Shoot(p.actor,p.eye,(b.At(t)-p.eye).normalized,t,t);
+       if(armor>0 && p.tier/2!=1)Assert(b.hp==hp,"shell bypass");
+      }
+      if(s.level==2){
+       int before=s.boss;bool open=s.phase==Phase.Exposed;
+       e.Shoot(p.actor,p.eye,(s.Core-p.eye).normalized,t,t);
+       if((p.tier&1)!=0)e.Shoot(p.actor,p.eye,(s.Core-p.eye).normalized,t,t,true);
+       if(!open)Assert(before==s.boss,"invulnerability");
+      }
+    }
+   }
+   Console.WriteLine($"{s.phase} {s.boss} L{s.level} W{s.wave}"); Assert(s.phase==Phase.Won && waves.Count==18 && lanes.Count==10 && bugs.Count==4 && moves.Count==4 && levels.Count==3,"campaign");
+   Console.WriteLine($"shops {shops}, openings {openings}, kills {s.players.Sum(x=>x.kills)}, tiers {string.Join(",",s.players.Select(x=>x.tier))}");
+   Assert(shops==6 && s.bossMax==5600*n && s.players.Sum(x=>x.kills)>0,"progression");
+   Console.WriteLine($"{n} players: WIN / waves {waves.Count}+{lanes.Count} / species {bugs.Count} / attacks {moves.Count} / boss {s.bossMax} / snapshots {joins.Count}");
+   e=Start(n);s=e.S;s.crystal=1;
+   for(int i=0;i<800 && s.phase!=Phase.Retry;i++){e.Step(i*.05f);Markers(e,i*.05f);}
+   Assert(s.phase==Phase.Retry && s.crystal==0,"retry");e.Step(s.until+.02f);Assert(s.crystal==180 && s.wave==0,"reset");
+   s.level=2;s.phase=Phase.Windup;s.attack=0;s.target=Round.Flat(s.players[0].eye);s.until=51;e.Step(51);Markers(e,51);e.Step(52.7f);
+   Assert(s.players[0].hp==100-Mathf.RoundToInt(50*Load().Factor(n)),"scaled damage");
+   Console.WriteLine("Crystal wipe, retry and scaled damage OK");
+   var challenge=Start(n);var live=challenge.S;
+   live.level=1;live.phase=Phase.Prepare;live.until=0;challenge.Step(0);
+   for(int j=0;j<170;j++){challenge.Step(.025f*j);Markers(challenge,.025f*j);}
+   foreach(var a in live.players)Assert(a.hp==100-Mathf.RoundToInt(22*Load().Factor(n)),"single saw");
+   live.mask=6;Assert(!live.InLane(new Vector3(1.89f,1.02f,0)) && live.InLane(new Vector3(1.89f,1.6f,0)),"beam/laser");
+   live.angle=0;live.target=Vector3.zero;
+   for(int j=0;j<4;j++){
+     live.attack=j;Assert(live.InStrike(new Vector3(0,1.6f,0)),"hit");
+     Assert(!live.InStrike(new Vector3(1.2f,1.05f,0)),"dodge");
+   }
+   challenge=Start(n);live=challenge.S;live.phase=Phase.Prepare;live.wave=4;live.until=0;challenge.Step(0);
+   challenge.Step(1);
+   var tank=live.insects.Single();int intact=tank.hp;
+   for(int i=0;i<8 && tank.shell>0;i++){
+    float t=1+i*.2f;var a=live.players[0];challenge.Shoot(a.actor,a.eye,(tank.At(t)-a.eye).normalized,t,t);
+    Assert(tank.hp==intact,"shell absorbs entire last shot");
+   }
+   Assert(tank.shell==0,"shell broken");
+   var shooter=live.players[0];challenge.Shoot(shooter.actor,shooter.eye,(tank.At(3)-shooter.eye).normalized,3,3);
+   Assert(tank.hp<intact,"exposed beetle");
+   Console.WriteLine("Saw, mixed lane, four evasions, armour break OK");
+  }
+ }
+}

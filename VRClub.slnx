@@ -1,14 +1,26 @@
 ﻿<Solution>
-  <Project Path="PhotonRealtime.csproj" />
-  <Project Path="PhotonUnityNetworking.Editor.csproj" />
   <Project Path="PhotonUnityNetworking.csproj" />
-  <Project Path="Assembly-CSharp.csproj" />
+  <Project Path="PICO.Platform.csproj" />
   <Project Path="PhotonUnityNetworking.Demos.csproj" />
+  <Project Path="Assembly-CSharp.csproj" />
+  <Project Path="Unity.XR.PICO.csproj" />
+  <Project Path="PhotonRealtime.csproj" />
   <Project Path="PhotonUnityNetworking.Utilities.csproj" />
+  <Project Path="Unity.XR.PICO.Editor.csproj" />
+  <Project Path="PICO.TobSupport.csproj" />
   <Project Path="Assembly-CSharp-Editor.csproj" />
   <Project Path="PunDemos.DemoHubEditor.csproj" />
-  <Project Path="PunDemos.DemoSlotcarEditor.csproj" />
+  <Project Path="Pico.Spatializer.Example.csproj" />
+  <Project Path="Unity.XR.Interaction.Toolkit.Samples.StarterAssets.csproj" />
+  <Project Path="PhotonUnityNetworking.Editor.csproj" />
   <Project Path="PhotonChat.csproj" />
   <Project Path="PhotonUnityNetworking.Utilities.PhotonPlayer.Editor.csproj" />
+  <Project Path="Pico.Spatializer.csproj" />
+  <Project Path="Pico.Spatializer.Editor.csproj" />
+  <Project Path="PICO.Platform.Editor.csproj" />
+  <Project Path="Unity.XR.Interaction.Toolkit.Samples.InteractionSimulator.csproj" />
+  <Project Path="PunDemos.DemoSlotcarEditor.csproj" />
   <Project Path="PhotonUnityNetworking.Utilities.Culling.Editor.csproj" />
+  <Project Path="Unity.XR.Interaction.Toolkit.Samples.StarterAssets.Editor.csproj" />
+  <Project Path="Unity.XR.Interaction.Toolkit.Samples.InteractionSimulator.Editor.csproj" />
 </Solution>

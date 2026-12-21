@@ -40,6 +40,20 @@ MonoBehaviour:
   - DestroySpaceship
   - Fire
   - RespawnSpaceship
+  - OnLocalActiveGrab
+  - OnLocalDeactiveGrab
+  - OnActive
+  - OnDeactive
+  - OnDamageOtherPlayer
+  - ApplyBulletHit
+  - SetHeld
+  - ReceiveHolder
+  - ReceiveRound
+  - RequestRound
+  - ResolveShot
+  - RequestPulse
+  - RequestTier
+  - RequestGuard
   DisableAutoOpenWizard: 1
   ShowSettings: 1
   DevRegionSetOnce: 0
